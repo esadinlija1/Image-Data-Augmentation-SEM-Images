@@ -1,0 +1,10 @@
+# requirements.txt
+torch>=2.0.0
+torchvision
+diffusers>=0.20.0
+transformers
+accelerate
+hydra-core>=1.3.2
+wandb>=0.15.0
+matplotlib
+scikit-learn
