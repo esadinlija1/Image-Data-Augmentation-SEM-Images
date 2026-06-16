@@ -2,10 +2,15 @@
 
 from .data import (
     IMG_EXT,
-    ImgDataset,
-    build_transforms,
+    # dataset prep
     create_capped_dataset,
     stratified_split,
+    # N-shot protocol
+    nshot_split,
+    save_nshot_split,
+    # dataset + transforms
+    ImgDataset,
+    build_transforms,
 )
 from .training import (
     DEVICE,
@@ -16,14 +21,19 @@ from .training import (
 from .utils import set_seed
 
 __all__ = [
+    # data
     "IMG_EXT",
-    "DEVICE",
-    "ImgDataset",
-    "build_transforms",
     "create_capped_dataset",
     "stratified_split",
+    "nshot_split",
+    "save_nshot_split",
+    "ImgDataset",
+    "build_transforms",
+    # training
+    "DEVICE",
     "build_model",
     "evaluate",
     "train_eval_on_dataset",
+    # utils
     "set_seed",
 ]

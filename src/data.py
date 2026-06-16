@@ -119,3 +119,73 @@ def build_transforms(img_size: int = 224):
         transforms.Normalize(*_IMAGENET_NORM),
     ])
     return train_tf, test_tf
+
+
+def nshot_split(
+    root,
+    N: int,
+    seed: int = 0,
+    min_test: int = 2,
+):
+    rng = random.Random(seed)
+    classes    = sorted([d.name for d in Path(root).iterdir() if d.is_dir()])
+    cls_to_idx = {c: i for i, c in enumerate(classes)}
+ 
+    train_items, test_items, split_info = [], [], {}
+ 
+    for c in classes:
+        imgs = [p for p in sorted((Path(root) / c).iterdir())
+                if p.suffix.lower() in IMG_EXT]
+        rng.shuffle(imgs)
+ 
+        n_train = min(N, len(imgs) - min_test)
+        n_train = max(1, n_train)            # always at least 1 for training
+        n_test  = len(imgs) - n_train
+ 
+        train_items.extend([(p, cls_to_idx[c]) for p in imgs[:n_train]])
+        test_items.extend( [(p, cls_to_idx[c]) for p in imgs[n_train:]])
+ 
+        split_info[c] = {
+            "total":     len(imgs),
+            "train":     n_train,
+            "test":      n_test,
+            "saturated": n_train < N,
+        }
+ 
+    return train_items, test_items, classes, cls_to_idx, split_info
+ 
+ 
+def save_nshot_split(
+    train_items,
+    test_items,
+    cls_to_idx,
+    dst_root,
+    overwrite: bool = False,
+) -> dict:
+    dst_root = Path(dst_root)
+    idx_to_cls = {v: k for k, v in cls_to_idx.items()}
+ 
+    if dst_root.exists():
+        if overwrite:
+            shutil.rmtree(dst_root)
+        else:
+            raise FileExistsError(
+                f"{dst_root} already exists. Pass overwrite=True to replace."
+            )
+ 
+    summary = {"train": {}, "test": {}}
+ 
+    for split_name, items in [("train", train_items), ("test", test_items)]:
+        for path, label in items:
+            cls = idx_to_cls[label]
+            out_dir = dst_root / split_name / cls
+            out_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, out_dir / Path(path).name)
+            summary[split_name][cls] = summary[split_name].get(cls, 0) + 1
+ 
+    n_train = sum(summary["train"].values())
+    n_test  = sum(summary["test"].values())
+    print(f"N-shot split saved: {dst_root}")
+    print(f"  train: {n_train} images | per-class: {summary['train']}")
+    print(f"  test:  {n_test} images | per-class: {summary['test']}")
+    return summary
