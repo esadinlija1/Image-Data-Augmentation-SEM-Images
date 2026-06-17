@@ -25,6 +25,39 @@ def generate_synthetic_for_split(
     overwrite: bool = False,
     verbose: bool = True,
 ) -> dict:
+    """
+    Generate synthetic images for one N-shot train folder and save to disk.
+
+    For each class, the number of synthetic images is computed so that
+    real + synthetic == N * (1 + M_base):
+
+        n_real = (actual real images in the train folder for this class)
+        n_syn  = N * (1 + M_base) - n_real
+
+    The real images are cycled through to produce n_syn synthetic samples
+    (each real image is augmented roughly n_syn / n_real times).
+
+    Parameters
+    ----------
+    generator      : object with .generate(pil_image, class_name, n)
+    train_root     : path to an N-shot train/ folder (ImageFolder layout)
+    out_root       : root under which synthetic images are written
+    method         : method name, used in the output path (e.g. "real_guidance")
+    N              : the N of this split (for the N*(1+M) target)
+    seed           : the seed label of this split (for the output path)
+    M_base         : base synthetic multiplier (default 5)
+    min_test       : kept only for bookkeeping/metadata consistency
+    class_name_map : optional {folder_class_name: prompt_class_name}. If None,
+                     the folder name is used directly in the prompt. For SEM
+                     defects you may want e.g. {"class_1": "surface defect"}.
+    img_format     : "png" (lossless, recommended) or "jpg"
+    overwrite      : wipe the target method/N/seed dir first
+    verbose        : print progress
+
+    Returns
+    -------
+    summary : dict {class_name: {n_real, n_syn_target, n_syn_written}}
+    """
     train_root = Path(train_root)
     dst_root = Path(out_root) / method / f"N{N}_seed{seed}"
 

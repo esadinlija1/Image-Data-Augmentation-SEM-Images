@@ -1,4 +1,4 @@
-"""SEM defect dataset: capping, stratified splitting, transforms, Dataset."""
+"""SEM defect dataset: capping, splitting, transforms, Dataset."""
 
 import random
 import shutil
@@ -11,6 +11,10 @@ from torchvision import transforms
 IMG_EXT = {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"}
 _IMAGENET_NORM = ([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
 
+
+# ─────────────────────────────────────────────────────────────
+# Existing functions (unchanged)
+# ─────────────────────────────────────────────────────────────
 
 def create_capped_dataset(
     src_root,
@@ -121,40 +125,70 @@ def build_transforms(img_size: int = 224):
     return train_tf, test_tf
 
 
+# ─────────────────────────────────────────────────────────────
+# N-shot protocol
+# ─────────────────────────────────────────────────────────────
+
 def nshot_split(
     root,
     N: int,
     seed: int = 0,
     min_test: int = 2,
 ):
+    """
+    N-shot train/test split over an ImageFolder-style root.
+
+    For each class:
+        n_train = min(N, total - min_test)   # saturates for small classes
+        n_test  = total - n_train            # everything else goes to test
+
+    A class is "saturated" when it has fewer than N + min_test images, so it
+    cannot supply the full N for training without dropping below min_test in
+    the test set. In that case all but min_test images go to training.
+
+    Parameters
+    ----------
+    root     : ImageFolder-style root directory
+    N        : target number of training images per class
+    seed     : shuffle seed (controls which images are picked)
+    min_test : minimum images reserved per class for test (default 2)
+
+    Returns
+    -------
+    train_items : list of (Path, class_idx)
+    test_items  : list of (Path, class_idx)
+    classes     : sorted list of class names
+    cls_to_idx  : dict {class_name: int}
+    split_info  : dict {class_name: {total, train, test, saturated}}
+    """
     rng = random.Random(seed)
     classes    = sorted([d.name for d in Path(root).iterdir() if d.is_dir()])
     cls_to_idx = {c: i for i, c in enumerate(classes)}
- 
+
     train_items, test_items, split_info = [], [], {}
- 
+
     for c in classes:
         imgs = [p for p in sorted((Path(root) / c).iterdir())
                 if p.suffix.lower() in IMG_EXT]
         rng.shuffle(imgs)
- 
+
         n_train = min(N, len(imgs) - min_test)
         n_train = max(1, n_train)            # always at least 1 for training
         n_test  = len(imgs) - n_train
- 
+
         train_items.extend([(p, cls_to_idx[c]) for p in imgs[:n_train]])
         test_items.extend( [(p, cls_to_idx[c]) for p in imgs[n_train:]])
- 
+
         split_info[c] = {
             "total":     len(imgs),
             "train":     n_train,
             "test":      n_test,
             "saturated": n_train < N,
         }
- 
+
     return train_items, test_items, classes, cls_to_idx, split_info
- 
- 
+
+
 def save_nshot_split(
     train_items,
     test_items,
@@ -162,9 +196,33 @@ def save_nshot_split(
     dst_root,
     overwrite: bool = False,
 ) -> dict:
+    """
+    Save an N-shot split to disk as a two-folder ImageFolder structure:
+
+        dst_root/
+            train/
+                <class>/<image>...
+            test/
+                <class>/<image>...
+
+    Real image files are copied (not symlinked), so the saved split is
+    self-contained and can be reused or pushed to Drive.
+
+    Parameters
+    ----------
+    train_items : list of (Path, class_idx)
+    test_items  : list of (Path, class_idx)
+    cls_to_idx  : dict {class_name: int}  (used to map idx back to class name)
+    dst_root    : destination root directory
+    overwrite   : if True, wipe dst_root first
+
+    Returns
+    -------
+    summary : dict {split: {class_name: n_images}}
+    """
     dst_root = Path(dst_root)
     idx_to_cls = {v: k for k, v in cls_to_idx.items()}
- 
+
     if dst_root.exists():
         if overwrite:
             shutil.rmtree(dst_root)
@@ -172,9 +230,9 @@ def save_nshot_split(
             raise FileExistsError(
                 f"{dst_root} already exists. Pass overwrite=True to replace."
             )
- 
+
     summary = {"train": {}, "test": {}}
- 
+
     for split_name, items in [("train", train_items), ("test", test_items)]:
         for path, label in items:
             cls = idx_to_cls[label]
@@ -182,7 +240,7 @@ def save_nshot_split(
             out_dir.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, out_dir / Path(path).name)
             summary[split_name][cls] = summary[split_name].get(cls, 0) + 1
- 
+
     n_train = sum(summary["train"].values())
     n_test  = sum(summary["test"].values())
     print(f"N-shot split saved: {dst_root}")

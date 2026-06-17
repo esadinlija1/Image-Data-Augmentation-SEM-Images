@@ -3,7 +3,7 @@ from torchvision import transforms
 _IMAGENET_NORM = ([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
 
 
-def build_geometric_transforms(img_size: int = 240):
+def build_geometric_transforms(img_size: int = 224):
     train_tf = transforms.Compose([
         transforms.Resize((img_size, img_size)),
         transforms.RandomHorizontalFlip(p=0.5),
