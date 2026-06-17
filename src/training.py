@@ -16,13 +16,25 @@ from .utils import set_seed
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 
+# ─────────────────────────────────────────────────────────────
+# Model construction
+# ─────────────────────────────────────────────────────────────
 
 def build_model(
     num_classes: int,
     arch: str = "efficientnet_b0",
     pretrained: bool = True,
 ) -> nn.Module:
-    
+    """
+    Build a classifier with the final layer replaced for `num_classes`.
+
+    Parameters
+    ----------
+    num_classes : number of output classes
+    arch        : "efficientnet_b0" or "resnet50"
+    pretrained  : if True, load ImageNet weights (transfer learning);
+                  if False, random initialization (train from scratch)
+    """
     if arch == "efficientnet_b0":
         weights = EfficientNet_B0_Weights.IMAGENET1K_V1 if pretrained else None
         m = efficientnet_b0(weights=weights)
@@ -36,7 +48,9 @@ def build_model(
     return m.to(DEVICE)
 
 
-
+# ─────────────────────────────────────────────────────────────
+# Evaluation
+# ─────────────────────────────────────────────────────────────
 
 def evaluate(model, loader, num_classes: int):
     """Returns (macro_acc, micro_acc, per_class_acc as np.ndarray)."""
@@ -57,33 +71,45 @@ def evaluate(model, loader, num_classes: int):
     return macro, micro, per_class
 
 
-def evaluate_full(model, loader, classes, topk=(1, 5)):
+def evaluate_full(model, loader, classes):
+    """
+    Evaluation aligned with the UniDiffDA survey (Li et al. 2026) plus an
+    extension for small / imbalanced classes.
+
+    Survey metric:
+        - Top-1 accuracy (the survey's primary metric; equals micro accuracy)
+
+    Small-class extension (needed here because our classes are imbalanced,
+    unlike the balanced N-per-class subsets in the survey):
+        - macro F1 / precision / recall  (each class weighted equally)
+        - MCC, Cohen's kappa             (robust single-number imbalance metrics)
+        - per-class F1 / recall / precision
+        - confusion matrix
+
+  
+
+    Requires scikit-learn (preinstalled in Colab).
+    """
     from sklearn.metrics import (
         f1_score, recall_score, precision_score,
         matthews_corrcoef, cohen_kappa_score, confusion_matrix,
     )
 
     num_classes = len(classes)
-    max_k = min(max(topk), num_classes)   # can't ask for top-5 with <5 classes
 
     model.eval()
     all_preds, all_labels = [], []
-    topk_correct = {k: 0 for k in topk}
+    top1_correct = 0
     total = 0
 
     with torch.no_grad():
         for x, y in loader:
             x, y = x.to(DEVICE), y.to(DEVICE)
             logits = model(x)
-            # top-1 prediction for the sklearn metrics
-            all_preds.extend(logits.argmax(1).cpu().numpy())
+            pred = logits.argmax(1)
+            all_preds.extend(pred.cpu().numpy())
             all_labels.extend(y.cpu().numpy())
-            # top-k accuracy
-            _, topk_idx = logits.topk(max_k, dim=1)   # (B, max_k)
-            correct = topk_idx.eq(y.unsqueeze(1))      # (B, max_k)
-            for k in topk:
-                kk = min(k, num_classes)
-                topk_correct[k] += correct[:, :kk].any(dim=1).sum().item()
+            top1_correct += (pred == y).sum().item()
             total += y.size(0)
 
     p = np.array(all_preds)
@@ -92,11 +118,9 @@ def evaluate_full(model, loader, classes, topk=(1, 5)):
 
     out = {
         "classes": classes,
-        # ── survey metrics ──
-        "top1_acc": float(topk_correct[1] / max(total, 1)),
+        # ── survey metric ──
+        "top1_acc": float(top1_correct / max(total, 1)),
     }
-    if 5 in topk:
-        out["top5_acc"] = float(topk_correct[5] / max(total, 1))
 
     out.update({
         # ── small-class extension ──
@@ -248,9 +272,13 @@ def train_eval_split(
 
     Returns
     -------
-    dict with macro/micro/per-class accuracy (mean ± std over seeds),
-    plus the full extended metrics (F1, MCC, kappa, confusion matrix) from
-    the first seed for reference.
+    dict with:
+      - aggregated scalar metrics over seeds, each as <metric>_mean / <metric>_std:
+        top1_acc, macro_f1, macro_recall, macro_prec, mcc, kappa
+      - per_class: {recall|f1|prec: {class: {mean, std}}}
+      - per_seed:  list of full evaluate_full dicts (one per seed)
+      - confusion_matrix_sum: confusion matrix summed over seeds
+      - classes, n_train, n_test, n_seeds
     """
     # classes are defined by the train folder
     classes = sorted([d.name for d in Path(train_root).iterdir() if d.is_dir()])
@@ -272,8 +300,8 @@ def train_eval_split(
         print(f"n_train={len(train_items)} | n_test={len(test_items)} | "
               f"classes={classes}\n")
 
-    macros, micros, pcs = [], [], []
-    full_metrics_first = None
+    # accumulate full per-seed metrics
+    per_seed = []   # list of dicts from evaluate_full, one per seed
 
     for seed in range(n_seeds):
         set_seed(seed)
@@ -292,44 +320,70 @@ def train_eval_split(
                 crit(model(x), y).backward()
                 opt.step()
 
-        macro, micro, pc = evaluate(model, test_loader, len(classes))
-        macros.append(macro); micros.append(micro); pcs.append(pc)
-        if seed == 0:
-            full_metrics_first = evaluate_full(model, test_loader, classes)
+        fm = evaluate_full(model, test_loader, classes)
+        per_seed.append(fm)
 
         if verbose:
-            pc_str = "[" + " ".join(f"{x:.2f}" for x in pc) + "]"
-            print(f"  seed={seed}  macro={macro:.3f}  micro={micro:.3f}  "
-                  f"per_class={pc_str}")
+            pcr = "[" + " ".join(f"{fm['per_class_recall'][c]:.2f}"
+                                 for c in classes) + "]"
+            print(f"  seed={seed}  top1={fm['top1_acc']:.3f}  "
+                  f"macroF1={fm['macro_f1']:.3f}  mcc={fm['mcc']:.3f}  "
+                  f"kappa={fm['kappa']:.3f}  recall={pcr}")
 
-    macros = np.array(macros); micros = np.array(micros); pcs = np.stack(pcs)
+    # ── aggregate every scalar metric across seeds (mean ± std) ──
+    scalar_keys = ["top1_acc", "macro_f1", "macro_recall", "macro_prec",
+                   "mcc", "kappa"]
+
+    agg = {}
+    for k in scalar_keys:
+        vals = np.array([fm[k] for fm in per_seed])
+        agg[k + "_mean"] = float(vals.mean())
+        agg[k + "_std"]  = float(vals.std())
+
+    # per-class recall / f1 / precision aggregated across seeds
+    per_class_agg = {"recall": {}, "f1": {}, "prec": {}}
+    src_keys = {"recall": "per_class_recall",
+                "f1": "per_class_f1",
+                "prec": "per_class_prec"}
+    for short, full_key in src_keys.items():
+        for c in classes:
+            vals = np.array([fm[full_key][c] for fm in per_seed])
+            per_class_agg[short][c] = {
+                "mean": float(vals.mean()),
+                "std":  float(vals.std()),
+            }
+
+    # summed confusion matrix across seeds (useful for inspection)
+    cm_sum = np.sum([np.array(fm["confusion_matrix"]) for fm in per_seed],
+                    axis=0).tolist()
+
     result = {
         "classes": classes,
         "n_train": len(train_items),
         "n_test":  len(test_items),
-        "macro_acc_mean": float(macros.mean()),
-        "macro_acc_std":  float(macros.std()),
-        "micro_acc_mean": float(micros.mean()),
-        "micro_acc_std":  float(micros.std()),
-        "per_class_acc_mean": {c: float(pcs[:, i].mean()) for i, c in enumerate(classes)},
-        "per_class_acc_std":  {c: float(pcs[:, i].std())  for i, c in enumerate(classes)},
-        "raw_macros": macros.tolist(),
-        "raw_micros": micros.tolist(),
-        # extended metrics from seed 0 (F1, MCC, kappa, confusion matrix)
-        "full_metrics_seed0": full_metrics_first,
+        "n_seeds": n_seeds,
+        # aggregated scalar metrics (mean ± std over seeds)
+        **agg,
+        # aggregated per-class metrics
+        "per_class": per_class_agg,
+        # raw per-seed dicts (for custom analysis / plotting)
+        "per_seed": per_seed,
+        # confusion matrix summed over seeds
+        "confusion_matrix_sum": cm_sum,
     }
 
     if verbose:
-        fm = full_metrics_first
-        top5 = f"  |  Top-5: {fm['top5_acc']:.3f}" if "top5_acc" in fm else ""
-        print(f"\nTop-1 acc: {fm['top1_acc']:.3f}{top5}  (seed 0, survey metric)")
-        print(f"Macro acc: {result['macro_acc_mean']:.3f} "
-              f"± {result['macro_acc_std']:.3f}")
-        print(f"Macro F1:  {fm['macro_f1']:.3f}  |  MCC: {fm['mcc']:.3f}  "
-              f"|  Kappa: {fm['kappa']:.3f}  (seed 0)")
-        print("Per-class recall (seed 0):")
+        print(f"\n--- AGGREGATED over {n_seeds} seeds (mean ± std) ---")
+        print(f"Top-1:    {agg['top1_acc_mean']:.3f} "
+              f"± {agg['top1_acc_std']:.3f}")
+        print(f"Macro F1: {agg['macro_f1_mean']:.3f} "
+              f"± {agg['macro_f1_std']:.3f}")
+        print(f"MCC:      {agg['mcc_mean']:.3f} ± {agg['mcc_std']:.3f}")
+        print(f"Kappa:    {agg['kappa_mean']:.3f} ± {agg['kappa_std']:.3f}")
+        print("Per-class recall (mean ± std):")
         for c in classes:
-            print(f"  {c}: {fm['per_class_recall'][c]:.3f}")
+            pc = per_class_agg["recall"][c]
+            print(f"  {c}: {pc['mean']:.3f} ± {pc['std']:.3f}")
 
     return result
 
@@ -381,15 +435,14 @@ def run_nshot_sweep(
             n_seeds=n_seeds,
         )
 
-    # summary
-    print("\n" + "=" * 70)
-    print(f"{'N':>4} {'n_train':>8} {'top1':>7} {'top5':>7} "
-          f"{'macro_f1':>9} {'mcc':>7}")
-    print("-" * 70)
+    # summary (mean ± std over seeds)
+    print("\n" + "=" * 78)
+    print(f"{'N':>4} {'n_train':>8}   {'top1':>13}   {'macro_f1':>13}   {'mcc':>13}")
+    print("-" * 78)
     for N in N_shots:
         r = results[N]
-        fm = r["full_metrics_seed0"]
-        top5 = fm.get("top5_acc", float("nan"))
-        print(f"{N:>4} {r['n_train']:>8} {fm['top1_acc']:>7.3f} "
-              f"{top5:>7.3f} {fm['macro_f1']:>9.3f} {fm['mcc']:>7.3f}")
+        print(f"{N:>4} {r['n_train']:>8}   "
+              f"{r['top1_acc_mean']:.3f}±{r['top1_acc_std']:.3f}   "
+              f"{r['macro_f1_mean']:.3f}±{r['macro_f1_std']:.3f}   "
+              f"{r['mcc_mean']:.3f}±{r['mcc_std']:.3f}")
     return results
