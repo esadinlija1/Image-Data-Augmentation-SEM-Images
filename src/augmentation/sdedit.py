@@ -30,6 +30,9 @@ class SDEditGenerator:
                           "a photo of {}".
     seed                : RNG seed for reproducible generation
     device              : "cuda" or "cpu"
+    max_batch           : max images generated per pipeline call. Large n is
+                          split into chunks of this size to avoid CUDA OOM
+                          (saturated classes at high N request many synthetics).
     """
 
     def __init__(
@@ -41,11 +44,13 @@ class SDEditGenerator:
         prompt_template: str = "a photo of {}",
         seed: int = 0,
         device: str = "cuda",
+        max_batch: int = 8,
     ):
         self.strength = strength
         self.num_inference_steps = num_inference_steps
         self.prompt_template = prompt_template
         self.device = device
+        self.max_batch = max_batch
 
         dtype = torch.float16 if device == "cuda" else torch.float32
         self.pipeline = StableDiffusionImg2ImgPipeline.from_pretrained(
@@ -55,6 +60,14 @@ class SDEditGenerator:
             feature_extractor=None,
         ).to(device)
         self.pipeline.set_progress_bar_config(disable=True)
+
+        # memory savings: process attention and VAE in slices.
+        # Lets large batches / 512px generation fit on a 16GB T4.
+        self.pipeline.enable_attention_slicing()
+        try:
+            self.pipeline.enable_vae_slicing()
+        except Exception:
+            pass
 
         if scheduler == "DPMSolver++":
             self.pipeline.scheduler = DPMSolverMultistepScheduler.from_config(
@@ -85,14 +98,21 @@ class SDEditGenerator:
         if n <= 0:
             return []
         init = _TO_512(pil_image.convert("RGB"))
-        init_batch = repeat(init.unsqueeze(0), "1 ... -> b ...", b=n)
-        prompts = [self.prompt_template.format(class_name)] * n
+        prompt = self.prompt_template.format(class_name)
 
-        out = self.pipeline(
-            prompt=prompts,
-            image=init_batch,
-            strength=self.strength,
-            num_inference_steps=self.num_inference_steps,
-            generator=self.generator,
-        )[0]
-        return out   # list of PIL.Image
+        results = []
+        remaining = n
+        while remaining > 0:
+            b = min(self.max_batch, remaining)
+            init_batch = repeat(init.unsqueeze(0), "1 ... -> b ...", b=b)
+            prompts = [prompt] * b
+            out = self.pipeline(
+                prompt=prompts,
+                image=init_batch,
+                strength=self.strength,
+                num_inference_steps=self.num_inference_steps,
+                generator=self.generator,
+            )[0]
+            results.extend(out)
+            remaining -= b
+        return results   # list of n PIL.Image
