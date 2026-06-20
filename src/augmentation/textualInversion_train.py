@@ -24,30 +24,40 @@ from diffusers.optimization import get_scheduler
 from .imagefolder_dataset import ImageFolderDataset
 
 
+# Prompt templates used during TI training.
+#
+# These are SEM-domain templates: they establish the imaging context
+# (scanning electron microscopy, a surface/sample) WITHOUT describing the
+# defect's appearance. The appearance is what the per-class pseudo-token
+# "<class_N>" learns from the images — so the templates deliberately stay
+# generic about the defect itself to avoid injecting imprecise descriptions.
+#
+# Each step samples one template at random and inserts the pseudo-token.
 TEMPLATES = [
-    "a SEM image of a {}",
-    "an SEM image of the {}",
     "a scanning electron microscope image of a {}",
+    "an SEM image of a {}",
+    "a scanning electron micrograph of a {}",
+    "an SEM micrograph showing a {}",
     "a grayscale SEM image of a {}",
+    "a high-magnification SEM image of a {}",
     "a high-resolution SEM image of a {}",
+    "an electron microscopy image of a {}",
+    "a top-view SEM image of a {}",
+    "an SEM image of a surface with a {}",
+    "an SEM image of a sample containing a {}",
     "a close-up SEM image of a {}",
-    "a clear SEM image of a {}",
-    "an in-focus SEM image of a {}",
-    "a SEM micrograph of a {}",
-    "an electron microscope scan of a {}",
-    "a SEM scan showing a {}",
+    "a detailed SEM image of a {}",
+    "an SEM image of the {}",
+    "a scanning electron microscope image showing a {}",
+    "a monochrome SEM image of a {}",
+    "an electron micrograph of a {}",
+    "an SEM scan of a {}",
+    "a microscopic image of a {}",
+    "an SEM image of a defect region with a {}",
 ]
 
 
 class _TIDataset(Dataset):
-    """
-    Wraps an ImageFolderDataset for TI training.
-
-    For each sample, returns tokenized prompt input_ids and the pixel values
-    in the [-1, 1] range expected by the VAE. The placeholder token is
-    "<{class_name}>" (matching survey convention).
-    """
-
     def __init__(self, dset, tokenizer, size=512, repeats=100,
                  flip_p=0.5, set_name="train",
                  placeholder_token_template="<{}>"):
@@ -155,12 +165,13 @@ def train_textual_inversion(
         for tid in placeholder_token_ids:
             token_embeds[tid] = token_embeds[initializer_token_id].clone()
 
-    # freeze everything except the per-class token embeddings
+    # freeze everything, then unfreeze only the token embedding matrix.
+    # (robust across transformers versions — avoids depending on the internal
+    #  text_model.encoder / final_layer_norm attribute layout)
     vae.requires_grad_(False)
     unet.requires_grad_(False)
-    text_encoder.text_model.encoder.requires_grad_(False)
-    text_encoder.text_model.final_layer_norm.requires_grad_(False)
-    text_encoder.text_model.embeddings.position_embedding.requires_grad_(False)
+    text_encoder.requires_grad_(False)
+    text_encoder.get_input_embeddings().requires_grad_(True)
 
     optimizer = torch.optim.AdamW(
         text_encoder.get_input_embeddings().parameters(),
