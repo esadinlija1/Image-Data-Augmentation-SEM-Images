@@ -15,26 +15,6 @@ _TO_512 = transforms.Compose([
 
 
 class SDEditGenerator:
-    """
-    Training-free SDEdit / Real Guidance image generator.
-
-    Parameters
-    ----------
-    sd_model            : HuggingFace SD checkpoint id
-    strength            : SDEdit strength s in (0, 1]. Lower = closer to original.
-                          For domain-far data (SEM) start low (0.3), per the
-                          UniDiffDA medical-image finding.
-    num_inference_steps : diffusion steps T (survey uses 25)
-    scheduler           : "DPMSolver++" (default) or "DDIM"
-    prompt_template     : "{}" gets the class name. Real Guidance uses a simple
-                          "a photo of {}".
-    seed                : RNG seed for reproducible generation
-    device              : "cuda" or "cpu"
-    max_batch           : max images generated per pipeline call. Large n is
-                          split into chunks of this size to avoid CUDA OOM
-                          (saturated classes at high N request many synthetics).
-    """
-
     def __init__(
         self,
         sd_model: str = "runwayml/stable-diffusion-v1-5",
@@ -61,8 +41,7 @@ class SDEditGenerator:
         ).to(device)
         self.pipeline.set_progress_bar_config(disable=True)
 
-        # memory savings: process attention and VAE in slices.
-        # Lets large batches / 512px generation fit on a 16GB T4.
+        
         self.pipeline.enable_attention_slicing()
         try:
             self.pipeline.enable_vae_slicing()
@@ -79,6 +58,13 @@ class SDEditGenerator:
             raise ValueError(f"Scheduler not supported: {scheduler}")
 
         self.generator = torch.Generator(device=device).manual_seed(seed)
+
+    def format_prompt(self, class_name: str) -> str:
+        """
+        Build the text prompt for a class. Overridden by subclasses (e.g.
+        DA-Fusion wraps the class name in <...> to invoke a learned token).
+        """
+        return self.prompt_template.format(class_name)
 
     @torch.no_grad()
     def generate(self, pil_image, class_name: str, n: int):
@@ -98,7 +84,7 @@ class SDEditGenerator:
         if n <= 0:
             return []
         init = _TO_512(pil_image.convert("RGB"))
-        prompt = self.prompt_template.format(class_name)
+        prompt = self.format_prompt(class_name)
 
         results = []
         remaining = n
