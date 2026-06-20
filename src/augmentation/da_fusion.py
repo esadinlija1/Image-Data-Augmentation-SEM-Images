@@ -32,12 +32,6 @@ class DAFusionGenerator(SDEditGenerator):
         self._load_ti_embeds(ti_embeds_path)
 
     def _load_ti_embeds(self, ti_embeds_path: str):
-        """
-        Register the per-class pseudo-tokens with the tokenizer/text encoder
-        and copy in the learned embedding values.
-
-        Mirrors the loader in the UniDiffDA da_fusion.py.
-        """
         learned = load_file(ti_embeds_path)["learned_embeds"]
 
         tokenizer = self.pipeline.tokenizer
@@ -60,11 +54,6 @@ class DAFusionGenerator(SDEditGenerator):
         print(f"[DA-Fusion] TI embeddings loaded: {ti_embeds_path}")
 
     def format_prompt(self, class_name: str) -> str:
-        """
-        Wrap the class name in <...> so the learned pseudo-token is used
-        instead of the literal word. Unknown class names are passed through
-        unchanged (useful for ablations / debugging).
-        """
         if class_name in self._known:
             return self.prompt_template.format(f"<{class_name}>")
         # not a learned token — fall back to plain Real-Guidance behaviour

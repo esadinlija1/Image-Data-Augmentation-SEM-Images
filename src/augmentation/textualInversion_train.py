@@ -24,36 +24,18 @@ from diffusers.optimization import get_scheduler
 from .imagefolder_dataset import ImageFolderDataset
 
 
-# Prompt templates used during TI training (same as UniDiffDA / HuggingFace TI).
-# Each step samples one template at random and inserts the per-class pseudo-token.
 TEMPLATES = [
-    "a photo of a {}",
-    "a rendering of a {}",
-    "a cropped photo of the {}",
-    "the photo of a {}",
-    "a photo of a clean {}",
-    "a photo of a dirty {}",
-    "a dark photo of the {}",
-    "a photo of my {}",
-    "a photo of the cool {}",
-    "a close-up photo of a {}",
-    "a bright photo of the {}",
-    "a cropped photo of a {}",
-    "a photo of the {}",
-    "a good photo of the {}",
-    "a photo of one {}",
-    "a close-up photo of the {}",
-    "a rendition of the {}",
-    "a photo of the clean {}",
-    "a rendition of a {}",
-    "a photo of a nice {}",
-    "a good photo of a {}",
-    "a photo of the nice {}",
-    "a photo of the small {}",
-    "a photo of the weird {}",
-    "a photo of the large {}",
-    "a photo of a cool {}",
-    "a photo of a small {}",
+    "a SEM image of a {}",
+    "an SEM image of the {}",
+    "a scanning electron microscope image of a {}",
+    "a grayscale SEM image of a {}",
+    "a high-resolution SEM image of a {}",
+    "a close-up SEM image of a {}",
+    "a clear SEM image of a {}",
+    "an in-focus SEM image of a {}",
+    "a SEM micrograph of a {}",
+    "an electron microscope scan of a {}",
+    "a SEM scan showing a {}",
 ]
 
 
@@ -127,38 +109,6 @@ def train_textual_inversion(
     device: str = "cuda",
     verbose: bool = True,
 ) -> dict:
-    """
-    Train Textual Inversion pseudo-tokens for all classes in train_root.
-
-    All pseudo-tokens (<class_1>, <class_2>, ...) are trained jointly in one
-    run, following the UniDiffDA reimplementation. Outputs a
-    learned_embeds.safetensors file under output_dir that SDEditGenerator
-    can load to apply DA-Fusion-style generation.
-
-    Parameters
-    ----------
-    train_root        : ImageFolder dir with one subfolder per class
-    output_dir        : where to save learned_embeds.safetensors + final state
-    initializer_token : seed word (must tokenize to exactly 1 token)
-    pretrained_model  : HuggingFace SD checkpoint
-    resolution        : training image size (512 default for SD 1.5)
-    train_batch_size  : per-device batch size
-    max_train_steps   : total optimizer steps (UniDiffDA: 500 for medical)
-    learning_rate     : Adam LR (UniDiffDA: 5e-4)
-    lr_warmup_steps   : linear warmup (default 0; UniDiffDA default 500 is large
-                        for short 500-step runs, we skip)
-    repeats           : virtual dataset multiplier (each image repeated N times
-                        per epoch so dataloader iters > num_images)
-    save_steps        : save embeddings every N steps in addition to final
-    seed              : reproducibility
-    mixed_precision   : "fp16" recommended on T4
-    device            : "cuda"
-    verbose           : print loss periodically
-
-    Returns
-    -------
-    dict with output_dir, class_names, embed_path, final_loss
-    """
     os.makedirs(output_dir, exist_ok=True)
     random.seed(seed); np.random.seed(seed); torch.manual_seed(seed)
     if torch.cuda.is_available():
