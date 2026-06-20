@@ -26,8 +26,11 @@ from .utils import set_seed
 from .augmentation import (
     build_geometric_transforms,
     SDEditGenerator,
+    DAFusionGenerator,
     generate_synthetic_for_split,
     generate_synthetic_sweep,
+    train_textual_inversion,
+    ImageFolderDataset,
 )
 
 __all__ = [
@@ -52,8 +55,11 @@ __all__ = [
     # augmentation
     "build_geometric_transforms",
     "SDEditGenerator",
+    "DAFusionGenerator",
     "generate_synthetic_for_split",
     "generate_synthetic_sweep",
+    "train_textual_inversion",
+    "ImageFolderDataset",
     # utils
     "set_seed",
 ]
