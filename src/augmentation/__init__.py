@@ -20,7 +20,7 @@ from .generate import (
     generate_synthetic_for_split,
     generate_synthetic_sweep,
 )
-from .ti_train import train_textual_inversion
+from .textualInversion_train import train_textual_inversion
 from .dreambooth_lora import train_dreambooth_lora
 from .imagefolder_dataset import ImageFolderDataset
 
