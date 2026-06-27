@@ -31,27 +31,24 @@ class DAFusionGenerator(SDEditGenerator):
         self._known = set(self._class_names)
         self._load_ti_embeds(ti_embeds_path)
 
-    def _load_ti_embeds(self, ti_embeds_path: str):
+    def _load_ti_embeds(self, ti_embeds_path: str, all_classes_at_training):
         learned = load_file(ti_embeds_path)["learned_embeds"]
+        name_to_row = {c: i for i, c in enumerate(all_classes_at_training)}
 
         tokenizer = self.pipeline.tokenizer
         text_encoder = self.pipeline.text_encoder
         placeholders = [f"<{c}>" for c in self._class_names]
-        n_added = tokenizer.add_tokens(placeholders)
-        if n_added != learned.shape[0]:
-            raise ValueError(
-                f"Embedding rows ({learned.shape[0]}) do not match the "
-                f"class_names ({len(self._class_names)}) provided. "
-                "Likely a mismatch with the TI training run."
-            )
+        tokenizer.add_tokens(placeholders)
 
         text_encoder.resize_token_embeddings(len(tokenizer))
         token_ids = tokenizer.convert_tokens_to_ids(placeholders)
         embeds = text_encoder.get_input_embeddings().weight.data
-        for idx, tid in enumerate(token_ids):
-            embeds[tid] = learned[idx].to(embeds.dtype).to(embeds.device)
+        for c, tid in zip(self._class_names, token_ids):
+            row = name_to_row[c]
+            embeds[tid] = learned[row].to(embeds.dtype).to(embeds.device)
 
-        print(f"[DA-Fusion] TI embeddings loaded: {ti_embeds_path}")
+        print(f"[DA-Fusion] TI embeddings loaded (subset {self._class_names} "
+            f"from {len(all_classes_at_training)}-class training): {ti_embeds_path}")
 
     def format_prompt(self, class_name: str) -> str:
         if class_name in self._known:
