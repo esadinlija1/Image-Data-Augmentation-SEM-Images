@@ -8,6 +8,7 @@ class DAFusionGenerator(SDEditGenerator):
         self,
         ti_embeds_path: str,
         class_names,
+        all_classes_at_training=None,
         sd_model: str = "runwayml/stable-diffusion-v1-5",
         strength: float = 0.3,
         num_inference_steps: int = 25,
@@ -29,7 +30,7 @@ class DAFusionGenerator(SDEditGenerator):
         )
         self._class_names = list(class_names)
         self._known = set(self._class_names)
-        self._load_ti_embeds(ti_embeds_path)
+        self._load_ti_embeds(ti_embeds_path, all_classes_at_training)
 
     def _load_ti_embeds(self, ti_embeds_path: str, all_classes_at_training):
         learned = load_file(ti_embeds_path)["learned_embeds"]
