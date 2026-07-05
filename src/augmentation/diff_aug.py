@@ -1,15 +1,14 @@
-
-
 from .da_fusion import DAFusionGenerator
 
 
 class DiffAugGenerator(DAFusionGenerator):
-    
+
     def __init__(
         self,
         ti_embeds_path: str,
         lora_weights_path: str,
         class_names,
+        all_classes_at_training=None,
         sd_model: str = "runwayml/stable-diffusion-v1-5",
         strength: float = 0.3,
         num_inference_steps: int = 25,
@@ -23,6 +22,7 @@ class DiffAugGenerator(DAFusionGenerator):
         super().__init__(
             ti_embeds_path=ti_embeds_path,
             class_names=class_names,
+            all_classes_at_training=all_classes_at_training,
             sd_model=sd_model,
             strength=strength,
             num_inference_steps=num_inference_steps,
@@ -43,5 +43,4 @@ class DiffAugGenerator(DAFusionGenerator):
         )
         print(f"[Diff-Aug] DreamBooth-LoRA weights loaded: {lora_weights_path}")
 
-    # format_prompt is inherited unchanged from DAFusionGenerator:
-    # it wraps the class name in <...> to invoke the learned pseudo-token.
+    
